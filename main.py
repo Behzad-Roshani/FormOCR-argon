@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-FormOCR Industrial Edition v2.6 — Main Desktop GUI Application (PySide6 / Qt6).
+FormOCR Industrial Edition v2.7 — Main Desktop GUI Application (PySide6 / Qt6).
 Upgrades in v2.3:
 1. Zero-lag image loading & instant rotation (no automatic heavy OCR on click/rotate).
 2. Explicit workflow controls: 'Auto-Detect QR' and 'Process Checked' buttons.
@@ -46,13 +46,13 @@ from formocr.ui.splash_3d import Industrial3DSplashScreen
 
 
 DATA_TYPE_OPTIONS = [
-    ("float",   "Decimal / Float (عدد اعشاری)"),
-    ("int",     "Integer (عدد صحیح)"),
-    ("date",    "Date (تاریخ - 1403/08/15)"),
-    ("time",    "Time (ساعت - 14:30)"),
-    ("percent", "Percentage % (درصد ۰ تا ۱۰۰)"),
-    ("code",    "Numeric Code / ID (کد عددی)"),
-    ("str",     "Text / General (متن آزاد)"),
+    ("float",   "Decimal / Float"),
+    ("int",     "Integer"),
+    ("date",    "Date (YYYY/MM/DD)"),
+    ("time",    "Time (HH:MM)"),
+    ("percent", "Percentage (%)"),
+    ("code",    "Numeric Code / ID"),
+    ("str",     "Text / String"),
 ]
 
 
@@ -175,7 +175,7 @@ def validate_cell_value_v26(
         try:
             f_val = float(raw)
             if not f_val.is_integer():
-                return "RED", f"Type Error: '{raw}' is decimal, expected Integer (عدد صحیح)"
+                return "RED", f"Type Error: '{raw}' is decimal, expected Integer"
         except ValueError:
             return "RED", f"Invalid Integer: '{raw}'"
         return validate_cell_value(raw, conf, "int", min_val, max_val)
@@ -716,7 +716,7 @@ class IndustrialSplashScreen(QDialog):
         layout.setContentsMargins(28, 26, 28, 22)
         layout.setSpacing(10)
 
-        lbl_badge = QLabel("INDUSTRIAL QUALITY CONTROL SUITE • OFFLINE EDITION v2.6")
+        lbl_badge = QLabel("INDUSTRIAL QUALITY CONTROL SUITE • OFFLINE EDITION v2.7")
         lbl_badge.setStyleSheet("color: #3B82F6; font-size: 10px; font-weight: bold; letter-spacing: 1.2px;")
         layout.addWidget(lbl_badge)
 
@@ -775,7 +775,7 @@ class IndustrialSplashScreen(QDialog):
 class FormOCRMainWindow(QMainWindow):
     def __init__(self, db: DatabaseManager, ocr_engine: HandwrittenOCREngine, lic_info: tuple):
         super().__init__()
-        self.setWindowTitle("FormOCR Industrial v2.6 — Multi-Threaded Batch Form Digitization Suite")
+        self.setWindowTitle("FormOCR Industrial v2.7 — Multi-Threaded Batch Form Digitization Suite")
         self.setLayoutDirection(Qt.LeftToRight)
 
         screen = QGuiApplication.primaryScreen()
@@ -1056,7 +1056,7 @@ class FormOCRMainWindow(QMainWindow):
         self.table_admin_columns = QTableWidget()
         self.table_admin_columns.setColumnCount(6)
         self.table_admin_columns.setHorizontalHeaderLabels([
-            "Page", "Col Letter", "Column Header", "Data Type (نوع داده)", "Min Value", "Max Value"
+            "Page", "Col Letter", "Column Header", "Data Type", "Min Value", "Max Value"
         ])
         self.table_admin_columns.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         col_layout.addWidget(self.table_admin_columns)
@@ -1073,7 +1073,7 @@ class FormOCRMainWindow(QMainWindow):
         self.table_admin_fields = QTableWidget()
         self.table_admin_fields.setColumnCount(7)
         self.table_admin_fields.setHorizontalHeaderLabels([
-            "Page", "Cell", "Header Label", "Data Type (نوع داده)", "Min", "Max", "Geometry (X, Y, W, H)"
+            "Page", "Cell", "Header Label", "Data Type", "Min", "Max", "Geometry (X, Y, W, H)"
         ])
         self.table_admin_fields.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         cell_layout.addWidget(self.table_admin_fields)
@@ -2239,7 +2239,7 @@ def main():
         splash.set_telemetry(db_txt="formocr.db Mounted (SQLite3)")
 
     splash.run_startup_sequence([
-        (0.05, "1/5 • Initializing 3D Vision & Homography Matrix...", None),
+        (0.05, "1/5 • Initializing Homography & Geometry Engine...", None),
         (0.22, "2/5 • Loading Attention-CRNN Handwritten Neural Engine...", init_ocr),
         (0.48, "3/5 • Verifying RSA-2048 Hardware-Locked License...", init_lic),
         (0.72, "4/5 • Mounting Local SQLite Template & Rule Repository...", init_db),
