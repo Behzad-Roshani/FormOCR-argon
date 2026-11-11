@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-FormOCR Industrial Edition v2.5 — Main Desktop GUI Application (PySide6 / Qt6).
+FormOCR Industrial Edition v2.6 — Main Desktop GUI Application (PySide6 / Qt6).
 Upgrades in v2.3:
 1. Zero-lag image loading & instant rotation (no automatic heavy OCR on click/rotate).
 2. Explicit workflow controls: 'Auto-Detect QR' and 'Process Checked' buttons.
@@ -42,6 +42,146 @@ from formocr.ui.grid_calibrator import (
     InteractiveGridCalibratorDialog,
     slice_cell_with_border_eraser
 )
+from formocr.ui.splash_3d import Industrial3DSplashScreen
+
+
+DATA_TYPE_OPTIONS = [
+    ("float",   "Decimal / Float (عدد اعشاری)"),
+    ("int",     "Integer (عدد صحیح)"),
+    ("date",    "Date (تاریخ - 1403/08/15)"),
+    ("time",    "Time (ساعت - 14:30)"),
+    ("percent", "Percentage % (درصد ۰ تا ۱۰۰)"),
+    ("code",    "Numeric Code / ID (کد عددی)"),
+    ("str",     "Text / General (متن آزاد)"),
+]
+
+
+def infer_smart_data_type(col_header: str, current_type: str) -> str:
+    """Auto-infers 'date' or 'time' from Persian/English column headers if not already set."""
+    t = (current_type or "float").strip().lower()
+    if t in ("date", "time", "percent", "code", "int"):
+        return t
+    hdr = (col_header or "").strip()
+    if "تاریخ" in hdr or "date" in hdr.lower():
+        return "date"
+    if "ساعت" in hdr or "زمان" in hdr or "time" in hdr.lower():
+        return "time"
+    if "درصد" in hdr or "%" in hdr:
+        return "percent"
+    return t if t in ("float", "int", "str") else "float"
+
+
+def create_data_type_combobox(selected_type: str = "float") -> QComboBox:
+    """Creates a styled QComboBox populated with standard industrial data types."""
+    cmb = QComboBox()
+    norm_t = (selected_type or "float").strip().lower()
+    sel_idx = 0
+    for idx, (code_val, label_txt) in enumerate(DATA_TYPE_OPTIONS):
+        cmb.addItem(label_txt, code_val)
+        if code_val == norm_t:
+            sel_idx = idx
+    cmb.setCurrentIndex(sel_idx)
+    return cmb
+
+
+def get_table_row_data_type(table: QTableWidget, row: int, col: int = 3) -> str:
+    """Reads the data type code from either a QComboBox cellWidget or QTableWidgetItem."""
+    w = table.cellWidget(row, col)
+    if isinstance(w, QComboBox):
+        return str(w.currentData() or "float")
+    it = table.item(row, col)
+    return (it.text().strip() if it else "float") or "float"
+
+
+def set_table_row_data_type(table: QTableWidget, row: int, col: int, type_code: str):
+    """Sets the data type on a table cell containing a QComboBox."""
+    w = table.cellWidget(row, col)
+    norm_t = (type_code or "float").strip().lower()
+    if isinstance(w, QComboBox):
+        for i in range(w.count()):
+            if w.itemData(i) == norm_t:
+                w.setCurrentIndex(i)
+                return
+    else:
+        cmb = create_data_type_combobox(norm_t)
+        table.setCellWidget(row, col, cmb)
+
+
+def validate_cell_value_v26(
+    val_str: str,
+    conf: float,
+    expected_type: str,
+    min_val: Optional[float],
+    max_val: Optional[float]
+):
+    """Extended validator supporting float, int, date, time, percent, code, and str."""
+    raw = (val_str or "").strip()
+    if raw == "":
+        return "EMPTY", "Empty cell"
+
+    etype = (expected_type or "float").strip().lower()
+
+    if etype == "date":
+        # Accept digits with '/', '-', '.' or 4-8 digit compact date numbers
+        cleaned = raw.replace("/", "").replace("-", "").replace(".", "").replace(" ", "")
+        if not cleaned.isdigit() or len(cleaned) < 2:
+            return "RED", f"Invalid Date format: '{raw}' (Expected e.g. 1403/08/15)"
+        if conf < 0.78:
+            return "YELLOW", f"Low confidence Date ({int(conf*100)}%)"
+        return "GREEN", f"Valid Date ({int(conf*100)}%)"
+
+    if etype == "time":
+        # Accept HH:MM, HH.MM, or 1-4 digit hour/time
+        cleaned = raw.replace(":", "").replace(".", "").replace(" ", "")
+        if not cleaned.isdigit() or len(cleaned) > 6:
+            return "RED", f"Invalid Time format: '{raw}' (Expected e.g. 14:30)"
+        if ":" in raw or "." in raw:
+            parts = raw.replace(".", ":").split(":")
+            try:
+                hh = int(parts[0])
+                mm = int(parts[1]) if len(parts) > 1 and parts[1] != "" else 0
+                if not (0 <= hh <= 24 and 0 <= mm <= 59):
+                    return "RED", f"Time out of range: '{raw}' (00:00 - 24:00)"
+            except ValueError:
+                return "RED", f"Invalid Time: '{raw}'"
+        else:
+            try:
+                v_num = float(raw)
+                if min_val is not None and v_num < min_val:
+                    return "RED", f"Time {v_num} < Min ({min_val})"
+                if max_val is not None and v_num > max_val:
+                    return "RED", f"Time {v_num} > Max ({max_val})"
+            except ValueError:
+                pass
+        if conf < 0.78:
+            return "YELLOW", f"Low confidence Time ({int(conf*100)}%)"
+        return "GREEN", f"Valid Time ({int(conf*100)}%)"
+
+    if etype in ("code", "str"):
+        if etype == "code":
+            cleaned = raw.replace("-", "").replace("/", "").replace(".", "").replace(" ", "")
+            if not cleaned.isalnum():
+                return "YELLOW", f"Review Code '{raw}'"
+        if conf < 0.75:
+            return "YELLOW", f"Low confidence ({int(conf*100)}%)"
+        return "GREEN", f"Verified ({int(conf*100)}%)"
+
+    if etype == "percent":
+        eff_min = 0.0 if min_val is None else min_val
+        eff_max = 100.0 if max_val is None else max_val
+        return validate_cell_value(raw.replace("%", "").strip(), conf, "float", eff_min, eff_max)
+
+    if etype == "int":
+        try:
+            f_val = float(raw)
+            if not f_val.is_integer():
+                return "RED", f"Type Error: '{raw}' is decimal, expected Integer (عدد صحیح)"
+        except ValueError:
+            return "RED", f"Invalid Integer: '{raw}'"
+        return validate_cell_value(raw, conf, "int", min_val, max_val)
+
+    return validate_cell_value(raw, conf, "float", min_val, max_val)
+
 
 
 DARK_STYLESHEET = """
@@ -500,7 +640,7 @@ class BatchOCRWorker(QThread):
                         slice_info["inner_binary"], slice_info["crop_bgr"]
                     )
 
-                status, msg = validate_cell_value(
+                status, msg = validate_cell_value_v26(
                     val_str, conf, f["expected_type"], f["min_val"], f["max_val"]
                 )
                 counts[status] = counts.get(status, 0) + 1
@@ -576,7 +716,7 @@ class IndustrialSplashScreen(QDialog):
         layout.setContentsMargins(28, 26, 28, 22)
         layout.setSpacing(10)
 
-        lbl_badge = QLabel("INDUSTRIAL QUALITY CONTROL SUITE • OFFLINE EDITION v2.5")
+        lbl_badge = QLabel("INDUSTRIAL QUALITY CONTROL SUITE • OFFLINE EDITION v2.6")
         lbl_badge.setStyleSheet("color: #3B82F6; font-size: 10px; font-weight: bold; letter-spacing: 1.2px;")
         layout.addWidget(lbl_badge)
 
@@ -635,7 +775,7 @@ class IndustrialSplashScreen(QDialog):
 class FormOCRMainWindow(QMainWindow):
     def __init__(self, db: DatabaseManager, ocr_engine: HandwrittenOCREngine, lic_info: tuple):
         super().__init__()
-        self.setWindowTitle("FormOCR Industrial v2.5 — Multi-Threaded Batch Form Digitization Suite")
+        self.setWindowTitle("FormOCR Industrial v2.6 — Multi-Threaded Batch Form Digitization Suite")
         self.setLayoutDirection(Qt.LeftToRight)
 
         screen = QGuiApplication.primaryScreen()
@@ -916,7 +1056,7 @@ class FormOCRMainWindow(QMainWindow):
         self.table_admin_columns = QTableWidget()
         self.table_admin_columns.setColumnCount(6)
         self.table_admin_columns.setHorizontalHeaderLabels([
-            "Page", "Col Letter", "Column Header", "Data Type (float/int/str)", "Min Value", "Max Value"
+            "Page", "Col Letter", "Column Header", "Data Type (نوع داده)", "Min Value", "Max Value"
         ])
         self.table_admin_columns.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         col_layout.addWidget(self.table_admin_columns)
@@ -933,7 +1073,7 @@ class FormOCRMainWindow(QMainWindow):
         self.table_admin_fields = QTableWidget()
         self.table_admin_fields.setColumnCount(7)
         self.table_admin_fields.setHorizontalHeaderLabels([
-            "Page", "Cell", "Header Label", "Type", "Min", "Max", "Geometry (X, Y, W, H)"
+            "Page", "Cell", "Header Label", "Data Type (نوع داده)", "Min", "Max", "Geometry (X, Y, W, H)"
         ])
         self.table_admin_fields.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         cell_layout.addWidget(self.table_admin_fields)
@@ -1673,7 +1813,7 @@ class FormOCRMainWindow(QMainWindow):
 
         new_raw = item.text().strip()
         norm_val = normalize_numeric_string(new_raw) if new_raw else ""
-        status, msg = validate_cell_value(
+        status, msg = validate_cell_value_v26(
             norm_val, 1.0, c_info.get("expected_type", "float"), c_info.get("min_val"), c_info.get("max_val")
         )
         c_info["val"] = norm_val
@@ -1817,17 +1957,19 @@ class FormOCRMainWindow(QMainWindow):
             return
         fields = tpl["fields"]
 
-        # 1. Populate Top Table: Unique Columns per Page
+        # 1. Populate Top Table: Unique Columns per Page (with QComboBox for Data Type)
         col_groups: Dict[tuple, Dict[str, Any]] = {}
         for f in fields:
             key = (f["page_index"], f["col_index"])
             if key not in col_groups:
+                col_hdr = str(f.get("column_name") or "")
+                smart_t = infer_smart_data_type(col_hdr, str(f.get("expected_type") or "float"))
                 col_groups[key] = {
                     "page_index": f["page_index"],
                     "col_index": f["col_index"],
                     "col_letter": get_column_letter(f["col_index"]),
-                    "column_name": str(f.get("column_name") or ""),
-                    "expected_type": str(f.get("expected_type") or "float"),
+                    "column_name": col_hdr,
+                    "expected_type": smart_t,
                     "min_val": f["min_val"],
                     "max_val": f["max_val"],
                 }
@@ -1844,11 +1986,11 @@ class FormOCRMainWindow(QMainWindow):
             self.table_admin_columns.setItem(i, 0, p_it)
             self.table_admin_columns.setItem(i, 1, c_it)
             self.table_admin_columns.setItem(i, 2, QTableWidgetItem(cg["column_name"]))
-            self.table_admin_columns.setItem(i, 3, QTableWidgetItem(cg["expected_type"]))
+            self.table_admin_columns.setCellWidget(i, 3, create_data_type_combobox(cg["expected_type"]))
             self.table_admin_columns.setItem(i, 4, QTableWidgetItem("" if cg["min_val"] is None else str(cg["min_val"])))
             self.table_admin_columns.setItem(i, 5, QTableWidgetItem("" if cg["max_val"] is None else str(cg["max_val"])))
 
-        # 2. Populate Bottom Table: Individual Cells
+        # 2. Populate Bottom Table: Individual Cells (with QComboBox for Data Type)
         self.table_admin_fields.setRowCount(len(fields))
         for i, f in enumerate(fields):
             p_item = QTableWidgetItem(str(f["page_index"]))
@@ -1857,10 +1999,13 @@ class FormOCRMainWindow(QMainWindow):
             c_item.setFlags(Qt.ItemIsEnabled)
             c_item.setData(Qt.UserRole, f["col_index"])
 
+            col_hdr = str(f.get("column_name") or "")
+            smart_t = infer_smart_data_type(col_hdr, str(f.get("expected_type") or "float"))
+
             self.table_admin_fields.setItem(i, 0, p_item)
             self.table_admin_fields.setItem(i, 1, c_item)
-            self.table_admin_fields.setItem(i, 2, QTableWidgetItem(str(f.get("column_name") or "")))
-            self.table_admin_fields.setItem(i, 3, QTableWidgetItem(str(f.get("expected_type") or "float")))
+            self.table_admin_fields.setItem(i, 2, QTableWidgetItem(col_hdr))
+            self.table_admin_fields.setCellWidget(i, 3, create_data_type_combobox(smart_t))
             self.table_admin_fields.setItem(i, 4, QTableWidgetItem("" if f["min_val"] is None else str(f["min_val"])))
             self.table_admin_fields.setItem(i, 5, QTableWidgetItem("" if f["max_val"] is None else str(f["max_val"])))
             coords_txt = f"({f['norm_x']:.3f}, {f['norm_y']:.3f}, {f['norm_w']:.3f}, {f['norm_h']:.3f})"
@@ -1869,13 +2014,13 @@ class FormOCRMainWindow(QMainWindow):
             self.table_admin_fields.setItem(i, 6, norm_item)
 
     def action_admin_apply_column_rules_to_cells(self):
-        """Copies Type, Min, Max from the Column Rules table down to all matching cells in the Cell table."""
+        """Copies Data Type (dropdown), Min, and Max from the Column Rules table down to all matching cells."""
         col_rules: Dict[tuple, Dict[str, str]] = {}
         for r in range(self.table_admin_columns.rowCount()):
             p_idx = int(self.table_admin_columns.item(r, 0).text())
             col_letter = self.table_admin_columns.item(r, 1).text().strip()
             col_name = self.table_admin_columns.item(r, 2).text().strip()
-            exp_type = self.table_admin_columns.item(r, 3).text().strip() or "float"
+            exp_type = get_table_row_data_type(self.table_admin_columns, r, 3)
             min_txt = self.table_admin_columns.item(r, 4).text().strip()
             max_txt = self.table_admin_columns.item(r, 5).text().strip()
             col_rules[(p_idx, col_letter)] = {
@@ -1893,7 +2038,7 @@ class FormOCRMainWindow(QMainWindow):
             rule = col_rules.get((p_idx, col_letter))
             if rule:
                 self.table_admin_fields.item(r, 2).setText(rule["col_name"])
-                self.table_admin_fields.item(r, 3).setText(rule["exp_type"])
+                set_table_row_data_type(self.table_admin_fields, r, 3, rule["exp_type"])
                 self.table_admin_fields.item(r, 4).setText(rule["min_txt"])
                 self.table_admin_fields.item(r, 5).setText(rule["max_txt"])
                 updated_cells += 1
@@ -1924,7 +2069,7 @@ class FormOCRMainWindow(QMainWindow):
             p_idx = int(self.table_admin_fields.item(r, 0).text())
             coord = self.table_admin_fields.item(r, 1).text()
             col_name = self.table_admin_fields.item(r, 2).text().strip()
-            exp_type = self.table_admin_fields.item(r, 3).text().strip() or "float"
+            exp_type = get_table_row_data_type(self.table_admin_fields, r, 3)
             min_txt = self.table_admin_fields.item(r, 4).text().strip()
             max_txt = self.table_admin_fields.item(r, 5).text().strip()
             min_v = float(min_txt) if min_txt else None
@@ -2074,25 +2219,34 @@ class FormOCRMainWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
 
-    splash = IndustrialSplashScreen()
+    splash = Industrial3DSplashScreen(duration_sec=6.5)
     splash.show()
     QApplication.processEvents()
 
-    time.sleep(0.20)
-    ocr_engine = HandwrittenOCREngine("models/handwritten_ocr.onnx")
-    splash.update_step(45, "Checking RSA-2048 hardware-locked license...", hw_txt=ocr_engine.provider_label)
+    state = {"ocr": None, "lic": None, "db": None}
 
-    time.sleep(0.20)
-    lic_info = LicenseManager.verify_license_file("license.key")
-    lic_short = "Verified Commercial Key" if lic_info[0] else "Evaluation Mode"
-    splash.update_step(75, "Mounting local SQLite database & templates...", lic_txt=lic_short)
+    def init_ocr():
+        state["ocr"] = HandwrittenOCREngine("models/handwritten_ocr.onnx")
+        splash.set_telemetry(hw_txt=state["ocr"].provider_label)
 
-    time.sleep(0.20)
-    db = DatabaseManager("data/formocr.db")
-    splash.update_step(100, "Launching workspace...", db_txt="formocr.db Ready")
-    time.sleep(0.15)
+    def init_lic():
+        state["lic"] = LicenseManager.verify_license_file("license.key")
+        lic_short = "Verified Commercial Key" if state["lic"][0] else "Evaluation Mode"
+        splash.set_telemetry(lic_txt=lic_short)
 
-    win = FormOCRMainWindow(db=db, ocr_engine=ocr_engine, lic_info=lic_info)
+    def init_db():
+        state["db"] = DatabaseManager("data/formocr.db")
+        splash.set_telemetry(db_txt="formocr.db Mounted (SQLite3)")
+
+    splash.run_startup_sequence([
+        (0.05, "1/5 • Initializing 3D Vision & Homography Matrix...", None),
+        (0.22, "2/5 • Loading Attention-CRNN Handwritten Neural Engine...", init_ocr),
+        (0.48, "3/5 • Verifying RSA-2048 Hardware-Locked License...", init_lic),
+        (0.72, "4/5 • Mounting Local SQLite Template & Rule Repository...", init_db),
+        (0.90, "5/5 • Preparing DARAVID Industrial Workspace...", None),
+    ])
+
+    win = FormOCRMainWindow(db=state["db"], ocr_engine=state["ocr"], lic_info=state["lic"])
     splash.close()
     win.show()
     sys.exit(app.exec())
