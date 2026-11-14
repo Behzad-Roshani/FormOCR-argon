@@ -1,15 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-FormOCR Industrial Edition v2.7 — Flicker-Free Split-Viewport 3D Industrial Splash Screen.
-Upgrades in v2.7:
-1. Zero Flicker Architecture: Offscreen double-buffered QPixmap rendering + opaque window surface
-   + single-clock frame pacing (eliminates Windows DWM translucent flicker).
-2. Strict Split Layout (840x450):
-   - Left Static Card (x = 22..422): Solid opaque dark slate card housing the recolored Emerald-Teal
-     DARAVID logo, title ('FormOCR Suite — Industrial Edition • v2.7'), and subsystem telemetry.
-   - Right 3D Viewport (x = 438..818): Dedicated clipped 3D perspective viewport with rotating isometric
-     form matrix, laser scanner, and holographic core shifted cleanly to the right with zero overlap.
-3. Removed '3D Vision' text from version/subtitle labels.
+FormOCR Industrial Edition v2.7 — Unified-Background 3D Industrial Splash Screen (780x450).
+- Preserves the exact original 780x450 dimensions and unified open 3D background (no separate box/background for the 3D animation).
+- Eliminates left-card flicker via offscreen QPixmap double-buffering and a solid left card surface.
+- Shifts the 3D rotating sheet, laser beam, and holographic cube to the right (cx_3d = W * 0.775)
+  so it floats freely on the unified background without overlapping the left card.
 """
 import os
 import math
@@ -45,15 +40,15 @@ def load_daravid_logo_pixmap(target_size: int = 104) -> QPixmap:
 
 class Industrial3DSplashScreen(QDialog):
     """
-    Flicker-Free Split-Viewport 3D Industrial Splash Screen (840x450).
-    Left panel is a rock-solid static information card; Right panel is an isolated 3D animation viewport.
+    Unified-Background 3D Industrial Splash Screen (780x450) with double-buffered
+    flicker-free rendering and right-shifted 3D animation.
     """
     def __init__(self, duration_sec: float = 6.5):
         super().__init__()
         self.setWindowFlags(Qt.SplashScreen | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_OpaquePaintEvent, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
-        self.setFixedSize(840, 450)
+        self.setFixedSize(780, 450)
         self.setLayoutDirection(Qt.LeftToRight)
 
         self.duration_sec = max(5.0, min(10.0, float(duration_sec)))
@@ -68,13 +63,13 @@ class Industrial3DSplashScreen(QDialog):
         self.logo_pix = load_daravid_logo_pixmap(102)
         self._backbuffer = QPixmap(self.width(), self.height())
 
-        # 3D floating particles (x, y, z, speed, phase) confined to the right 3D viewport
+        # 3D floating particles (x, y, z, speed, phase)
         self.particles: List[List[float]] = []
-        for i in range(24):
+        for i in range(26):
             px = -0.95 + (i % 6) * 0.38
             py = -0.65 + ((i // 6) % 4) * 0.42
-            pz = 0.2 + (i * 0.14) % 1.3
-            spd = 0.35 + (i % 5) * 0.07
+            pz = 0.2 + (i * 0.13) % 1.35
+            spd = 0.35 + (i % 5) * 0.08
             self.particles.append([px, py, pz, spd, float(i)])
 
     def keyPressEvent(self, event):
@@ -91,8 +86,8 @@ class Industrial3DSplashScreen(QDialog):
 
     def run_startup_sequence(self, callbacks: List[Tuple[float, str, Optional[callable]]]):
         """
-        Single-clock double-buffered startup loop (~33 FPS) so the left card never flickers
-        and the right 3D viewport animates smoothly.
+        Double-buffered single-clock startup loop so the unified 3D background animates
+        smoothly and the left card stays 100% rock-solid with zero flicker.
         """
         executed = [False] * len(callbacks)
         while True:
@@ -116,10 +111,11 @@ class Industrial3DSplashScreen(QDialog):
 
             if ratio >= 1.0 or (self._skip_requested and all(executed)):
                 break
-            time.sleep(0.028)
+            time.sleep(0.025)
 
-    def _project_3d(self, x: float, y: float, z: float, cx: float, cy: float, fov: float = 305.0) -> Tuple[float, float, float]:
-        dist = 3.7 + z
+    def _project_3d(self, x: float, y: float, z: float, cx: float, cy: float, fov: float = 295.0) -> Tuple[float, float, float]:
+        """Perspective 3D -> 2D projection with depth factor."""
+        dist = 3.75 + z
         if dist < 0.2:
             dist = 0.2
         scale = fov / dist
@@ -143,28 +139,52 @@ class Industrial3DSplashScreen(QDialog):
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
 
-        # 1. Solid Opaque Outer Chassis Background
+        # 1. Unified Deep Carbon-Sapphire Background (Same as v2.6, no separate box on right)
         bg_grad = QLinearGradient(0, 0, W, H)
-        bg_grad.setColorAt(0.0, QColor("#0B0F19"))
+        bg_grad.setColorAt(0.0, QColor("#090D16"))
         bg_grad.setColorAt(0.55, QColor("#0F172A"))
-        bg_grad.setColorAt(1.0, QColor("#091520"))
+        bg_grad.setColorAt(1.0, QColor("#06121E"))
         painter.fillRect(0, 0, W, H, QBrush(bg_grad))
 
-        # =====================================================================
-        # 2. LEFT PANEL: SOLID OPAQUE STATIC CARD (x = 22 .. 426, ZERO FLICKER)
-        # =====================================================================
-        card_rect = QRectF(22, 22, 404, H - 104)
+        # Shifted 3D center further to the right (W * 0.775 = 604.5 px) so it never touches the left card
+        cx_3d, cy_3d = W * 0.775, H * 0.42
+
+        # Ambient radial glow on the unified background behind the 3D animation
+        rad_glow = QRadialGradient(cx_3d, cy_3d, 210)
+        rad_glow.setColorAt(0.0, QColor(16, 185, 129, 52))
+        rad_glow.setColorAt(0.45, QColor(37, 99, 235, 36))
+        rad_glow.setColorAt(1.0, QColor(15, 23, 42, 0))
+        painter.fillRect(0, 0, W, H, QBrush(rad_glow))
+
+        # 2. Unified Perspective 3D Horizon Grid Floor
+        horizon_y = H * 0.66
+        painter.setPen(QPen(QColor(37, 99, 235, 38), 1))
+        for i in range(-12, 13):
+            top_x = cx_3d + i * 22
+            bot_x = cx_3d + i * 88
+            painter.drawLine(QPointF(top_x, horizon_y), QPointF(bot_x, H))
+
+        grid_shift = (t * 0.85) % 1.0
+        for j in range(1, 9):
+            depth = (j + grid_shift) / 8.5
+            y_line = horizon_y + (depth ** 1.7) * (H - horizon_y)
+            alpha = int(18 + depth * 55)
+            painter.setPen(QPen(QColor(16, 185, 129, alpha), 1))
+            painter.drawLine(QPointF(W * 0.42, y_line), QPointF(W, y_line))
+
+        # 3. Left Panel: Solid Opaque Brand & Telemetry Card (x = 22..412, Zero Flicker)
+        card_rect = QRectF(22, 24, 390, H - 108)
         card_path = QPainterPath()
-        card_path.addRoundedRect(card_rect, 10, 10)
-        painter.fillPath(card_path, QColor("#131B2E"))
-        painter.setPen(QPen(QColor("#26334D"), 1.5))
+        card_path.addRoundedRect(card_rect, 12, 12)
+        painter.fillPath(card_path, QColor("#111927"))
+        painter.setPen(QPen(QColor("#26354D"), 1.3))
         painter.drawPath(card_path)
 
-        # Recolored Emerald-Teal DARAVID Logo Badge on sleek dark slate surface
-        logo_box = QRectF(38, 38, 118, 118)
+        # DARAVID Logo Badge (Recolored Emerald-Teal on sleek dark surface)
+        logo_box = QRectF(38, 40, 114, 114)
         logo_bg = QPainterPath()
-        logo_bg.addRoundedRect(logo_box, 12, 12)
-        painter.fillPath(logo_bg, QColor("#0B111E"))
+        logo_bg.addRoundedRect(logo_box, 13, 13)
+        painter.fillPath(logo_bg, QColor("#0B101B"))
         painter.setPen(QPen(QColor("#10B981"), 2.0))
         painter.drawPath(logo_bg)
 
@@ -173,38 +193,38 @@ class Industrial3DSplashScreen(QDialog):
             ly = int(logo_box.y() + (logo_box.height() - self.logo_pix.height()) / 2)
             painter.drawPixmap(lx, ly, self.logo_pix)
 
-        # Title & Industrial Edition Texts (No '3D Vision' text)
+        # Title & Industrial Edition Texts (without '3D Vision')
         painter.setPen(QColor("#10B981"))
-        painter.setFont(QFont("Segoe UI", 9, QFont.Bold))
-        painter.drawText(QRectF(170, 40, 245, 18), Qt.AlignLeft | Qt.AlignVCenter, "DARAVID INDUSTRIAL SYSTEMS")
+        painter.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
+        painter.drawText(QRectF(164, 42, 238, 18), Qt.AlignLeft | Qt.AlignVCenter, "DARAVID INDUSTRIAL SYSTEMS")
 
-        painter.setPen(QColor("#F8FAFC"))
-        painter.setFont(QFont("Segoe UI", 21, QFont.Bold))
-        painter.drawText(QRectF(170, 60, 245, 34), Qt.AlignLeft | Qt.AlignVCenter, "FormOCR Suite")
+        painter.setPen(QColor("#FFFFFF"))
+        painter.setFont(QFont("Segoe UI", 20, QFont.Bold))
+        painter.drawText(QRectF(164, 61, 238, 32), Qt.AlignLeft | Qt.AlignVCenter, "FormOCR Suite")
 
         painter.setPen(QColor("#38BDF8"))
         painter.setFont(QFont("Segoe UI", 10, QFont.Bold))
-        painter.drawText(QRectF(170, 95, 245, 20), Qt.AlignLeft | Qt.AlignVCenter, "Industrial Edition • v2.7")
+        painter.drawText(QRectF(164, 94, 238, 20), Qt.AlignLeft | Qt.AlignVCenter, "Industrial Edition • v2.7")
 
         painter.setPen(QColor("#94A3B8"))
         painter.setFont(QFont("Segoe UI", 8.5))
         painter.drawText(
-            QRectF(170, 118, 242, 40),
+            QRectF(164, 116, 236, 40),
             Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
             "Automated Handwritten Form Digitization, Multi-Sheet Grid Calibration & Excel Injection"
         )
 
-        # Solid Opaque Telemetry Diagnostics Box inside Left Card
-        diag_rect = QRectF(38, 174, 372, 142)
+        # Telemetry Diagnostics Box inside Card
+        diag_rect = QRectF(38, 172, 358, 146)
         diag_path = QPainterPath()
         diag_path.addRoundedRect(diag_rect, 8, 8)
-        painter.fillPath(diag_path, QColor("#0B111E"))
-        painter.setPen(QPen(QColor("#1E293B"), 1.2))
+        painter.fillPath(diag_path, QColor("#090D16"))
+        painter.setPen(QPen(QColor("#1E293B"), 1))
         painter.drawPath(diag_path)
 
         painter.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
         painter.setPen(QColor("#64748B"))
-        painter.drawText(QRectF(50, 182, 340, 16), Qt.AlignLeft | Qt.AlignVCenter, "REAL-TIME SUBSYSTEM TELEMETRY")
+        painter.drawText(QRectF(50, 180, 330, 16), Qt.AlignLeft | Qt.AlignVCenter, "REAL-TIME SUBSYSTEM TELEMETRY")
 
         telemetry_rows = [
             ("Compute Provider", self.hw_text, "#38BDF8"),
@@ -212,67 +232,26 @@ class Industrial3DSplashScreen(QDialog):
             ("Template Storage", self.db_text, "#A78BFA"),
             ("Grid Calibrator", "4-Corner Homography + Border Eraser", "#FBBF24"),
         ]
-        painter.setFont(QFont("Segoe UI", 9))
+        painter.setFont(QFont("Segoe UI", 8.8))
         for r_i, (k_lbl, v_lbl, col_hex) in enumerate(telemetry_rows):
-            ry = 204 + r_i * 26
+            ry = 202 + r_i * 26
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(col_hex))
             painter.drawEllipse(QPointF(56, ry + 7), 3.5, 3.5)
 
             painter.setPen(QColor("#CBD5E1"))
-            painter.drawText(QRectF(66, ry, 112, 18), Qt.AlignLeft | Qt.AlignVCenter, f"{k_lbl}:")
+            painter.drawText(QRectF(66, ry, 108, 18), Qt.AlignLeft | Qt.AlignVCenter, f"{k_lbl}:")
 
             painter.setPen(QColor("#F8FAFC"))
-            elided = v_lbl if len(v_lbl) <= 33 else v_lbl[:31] + "..."
-            painter.drawText(QRectF(180, ry, 222, 18), Qt.AlignLeft | Qt.AlignVCenter, elided)
+            elided = v_lbl if len(v_lbl) <= 31 else v_lbl[:29] + "..."
+            painter.drawText(QRectF(176, ry, 212, 18), Qt.AlignLeft | Qt.AlignVCenter, elided)
 
-        # =====================================================================
-        # 3. RIGHT PANEL: DEDICATED 3D ANIMATION VIEWPORT (x = 440 .. 818)
-        # =====================================================================
-        vp_rect = QRectF(440, 22, 378, H - 104)
-        vp_path = QPainterPath()
-        vp_path.addRoundedRect(vp_rect, 10, 10)
-        painter.fillPath(vp_path, QColor("#0B111E"))
-        painter.setPen(QPen(QColor("#1E293B"), 1.5))
-        painter.drawPath(vp_path)
+        # 4. 3D Rotating Isometric Form Matrix & Laser Scanner (Shifted Right on Unified Background)
+        ax = 0.52 + 0.08 * math.sin(t * 1.1)
+        ay = -0.45 + 0.28 * math.sin(t * 0.75)
+        az = 0.11 * math.cos(t * 0.6)
 
-        # Strictly clip all 3D graphics to the right viewport so they never touch the left card
-        painter.save()
-        painter.setClipPath(vp_path)
-
-        cx_3d = vp_rect.center().x() + 6.0   # ~635 px (well to the right)
-        cy_3d = vp_rect.center().y() - 10.0  # ~184 px
-
-        # Ambient radial glow inside right viewport
-        rad_glow = QRadialGradient(cx_3d, cy_3d, 185)
-        rad_glow.setColorAt(0.0, QColor(16, 185, 129, 48))
-        rad_glow.setColorAt(0.5, QColor(37, 99, 235, 30))
-        rad_glow.setColorAt(1.0, QColor(11, 17, 30, 0))
-        painter.fillRect(vp_rect, QBrush(rad_glow))
-
-        # Perspective 3D Horizon Grid Floor inside right viewport
-        horizon_y = vp_rect.top() + vp_rect.height() * 0.68
-        vp_bottom = vp_rect.bottom()
-        painter.setPen(QPen(QColor(37, 99, 235, 42), 1))
-        for i in range(-8, 9):
-            top_x = cx_3d + i * 20
-            bot_x = cx_3d + i * 68
-            painter.drawLine(QPointF(top_x, horizon_y), QPointF(bot_x, vp_bottom))
-
-        grid_shift = (t * 0.80) % 1.0
-        for j in range(1, 8):
-            depth = (j + grid_shift) / 7.5
-            y_line = horizon_y + (depth ** 1.65) * (vp_bottom - horizon_y)
-            alpha = int(20 + depth * 55)
-            painter.setPen(QPen(QColor(16, 185, 129, alpha), 1))
-            painter.drawLine(QPointF(vp_rect.left(), y_line), QPointF(vp_rect.right(), y_line))
-
-        # 3D Rotating Isometric Form Matrix & Laser Scanner
-        ax = 0.50 + 0.07 * math.sin(t * 1.05)
-        ay = -0.42 + 0.28 * math.sin(t * 0.72)
-        az = 0.10 * math.cos(t * 0.55)
-
-        sheet_w, sheet_h = 0.96, 1.22
+        sheet_w, sheet_h = 0.94, 1.22
         corners_3d = [
             (-sheet_w, -sheet_h, 0.0),
             ( sheet_w, -sheet_h, 0.0),
@@ -285,26 +264,26 @@ class Industrial3DSplashScreen(QDialog):
             px, py, _ = self._project_3d(rx, ry, rz, cx_3d, cy_3d)
             proj_corners.append(QPointF(px, py))
 
-        # Elevated 3D shadow plane behind sheet
+        # 3D elevated shadow layer behind the sheet
         back_corners = []
         for x, y, z in corners_3d:
             rx, ry, rz = self._rotate_xyz(x, y, z + 0.18, ax, ay, az)
             px, py, _ = self._project_3d(rx, ry, rz, cx_3d, cy_3d)
             back_corners.append(QPointF(px, py))
-        painter.setPen(QPen(QColor(16, 185, 129, 85), 1.1, Qt.DashLine))
+        painter.setPen(QPen(QColor(16, 185, 129, 90), 1.2, Qt.DashLine))
         painter.setBrush(Qt.NoBrush)
         painter.drawPolygon(QPolygonF(back_corners))
         for p_front, p_back in zip(proj_corners, back_corners):
             painter.drawLine(p_front, p_back)
 
-        # Main 3D Form Plane
+        # Translucent 3D glass document plane
         sheet_poly = QPolygonF(proj_corners)
-        painter.setPen(QPen(QColor(56, 189, 248, 200), 2.0))
-        painter.setBrush(QColor(15, 23, 42, 185))
+        painter.setPen(QPen(QColor(56, 189, 248, 195), 2.1))
+        painter.setBrush(QColor(15, 23, 42, 175))
         painter.drawPolygon(sheet_poly)
 
-        # 3D Table Grid Lines on Sheet
-        painter.setPen(QPen(QColor(148, 163, 184, 80), 1.0))
+        # 3D Internal Table Grid Lines (6 cols x 8 rows)
+        painter.setPen(QPen(QColor(148, 163, 184, 78), 1.0))
         for col_i in range(1, 6):
             u = -sheet_w + 0.14 + (col_i / 6.0) * (2 * sheet_w - 0.28)
             p1 = self._project_3d(*self._rotate_xyz(u, -sheet_h + 0.20, 0.0, ax, ay, az), cx_3d, cy_3d)
@@ -317,40 +296,40 @@ class Industrial3DSplashScreen(QDialog):
             p2 = self._project_3d(*self._rotate_xyz( sheet_w - 0.14, v, 0.0, ax, ay, az), cx_3d, cy_3d)
             painter.drawLine(QPointF(p1[0], p1[1]), QPointF(p2[0], p2[1]))
 
-        # 4 Fiducial Corner Anchors
+        # 4 Glowing Fiducial Corner Anchors
         fid_offsets = [
             (-sheet_w + 0.11, -sheet_h + 0.11),
             ( sheet_w - 0.11, -sheet_h + 0.11),
             ( sheet_w - 0.11,  sheet_h - 0.11),
             (-sheet_w + 0.11,  sheet_h - 0.11),
         ]
-        painter.setPen(QPen(QColor("#10B981"), 1.8))
-        painter.setBrush(QColor(16, 185, 129, 190))
+        painter.setPen(QPen(QColor("#10B981"), 2.0))
+        painter.setBrush(QColor(16, 185, 129, 185))
         for fx, fy in fid_offsets:
             rx, ry, rz = self._rotate_xyz(fx, fy, -0.02, ax, ay, az)
             px, py, _ = self._project_3d(rx, ry, rz, cx_3d, cy_3d)
-            painter.drawRect(QRectF(px - 4.0, py - 4.0, 8, 8))
+            painter.drawRect(QRectF(px - 4.2, py - 4.2, 8.4, 8.4))
 
         # Sweeping 3D Laser OCR Scan Line
-        scan_phase = math.sin(t * 2.0)
+        scan_phase = math.sin(t * 2.1)
         scan_y = scan_phase * (sheet_h - 0.16)
         lp1 = self._project_3d(*self._rotate_xyz(-sheet_w - 0.05, scan_y, -0.04, ax, ay, az), cx_3d, cy_3d)
         lp2 = self._project_3d(*self._rotate_xyz( sheet_w + 0.05, scan_y, -0.04, ax, ay, az), cx_3d, cy_3d)
 
-        painter.setPen(QPen(QColor(16, 185, 129, 95), 7.0, Qt.SolidLine, Qt.RoundCap))
+        painter.setPen(QPen(QColor(16, 185, 129, 95), 7.5, Qt.SolidLine, Qt.RoundCap))
         painter.drawLine(QPointF(lp1[0], lp1[1]), QPointF(lp2[0], lp2[1]))
-        painter.setPen(QPen(QColor("#6EE7B7"), 2.2, Qt.SolidLine, Qt.RoundCap))
+        painter.setPen(QPen(QColor("#A7F3D0"), 2.3, Qt.SolidLine, Qt.RoundCap))
         painter.drawLine(QPointF(lp1[0], lp1[1]), QPointF(lp2[0], lp2[1]))
 
         # 3D Floating Holographic Cube above Sheet
-        cube_s = 0.30
+        cube_s = 0.31
         cube_pts = []
         for cz_i in (-1, 1):
             for cy_i in (-1, 1):
                 for cx_i in (-1, 1):
                     rx, ry, rz = self._rotate_xyz(
                         cx_i * cube_s, cy_i * cube_s, cz_i * cube_s,
-                        t * 1.3, -t * 1.0, t * 0.65
+                        t * 1.4, -t * 1.1, t * 0.7
                     )
                     px, py, _ = self._project_3d(rx, ry - 0.04, rz - 0.52, cx_3d, cy_3d)
                     cube_pts.append(QPointF(px, py))
@@ -360,31 +339,27 @@ class Industrial3DSplashScreen(QDialog):
             (4, 5), (5, 7), (7, 6), (6, 4),
             (0, 4), (1, 5), (2, 6), (3, 7)
         ]
-        painter.setPen(QPen(QColor(56, 189, 248, 175), 1.4))
+        painter.setPen(QPen(QColor(56, 189, 248, 175), 1.5))
         for i1, i2 in cube_edges:
             painter.drawLine(cube_pts[i1], cube_pts[i2])
 
-        # Rising 3D Data Nodes
+        # Rising 3D data particles
         for p in self.particles:
             px_3d, py_3d, pz_3d, spd, ph = p
-            z_cur = -((t * spd + ph) % 1.25)
-            rx, ry, rz = self._rotate_xyz(px_3d * 0.72, py_3d * 0.80, z_cur, ax, ay, az)
+            z_cur = -((t * spd + ph) % 1.3)
+            rx, ry, rz = self._rotate_xyz(px_3d * 0.72, py_3d * 0.82, z_cur, ax, ay, az)
             sx, sy, sc = self._project_3d(rx, ry, rz, cx_3d, cy_3d)
-            alpha = int(max(0, min(210, (1.25 + z_cur) * 180)))
-            r_dot = max(1.6, min(3.8, sc * 0.028))
+            alpha = int(max(0, min(220, (1.3 + z_cur) * 190)))
+            r_dot = max(1.7, min(4.0, sc * 0.029))
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(16, 185, 129, alpha))
             painter.drawEllipse(QPointF(sx, sy), r_dot, r_dot)
 
-        painter.restore()
-
-        # =====================================================================
-        # 4. BOTTOM FULL-WIDTH PROGRESS BAR & STATUS FOOTER
-        # =====================================================================
+        # 5. Bottom Full-Width 3D Progress Bar & Status Footer
         bar_y = H - 62
         painter.setFont(QFont("Segoe UI", 9.5, QFont.Bold))
         painter.setPen(QColor("#E2E8F0"))
-        painter.drawText(QRectF(24, bar_y, 620, 20), Qt.AlignLeft | Qt.AlignVCenter, self.step_text)
+        painter.drawText(QRectF(24, bar_y, 560, 20), Qt.AlignLeft | Qt.AlignVCenter, self.step_text)
 
         painter.setPen(QColor("#10B981"))
         painter.drawText(QRectF(W - 140, bar_y, 116, 20), Qt.AlignRight | Qt.AlignVCenter, f"{int(self.progress_pct)}%")
@@ -404,12 +379,12 @@ class Industrial3DSplashScreen(QDialog):
         prog_grad.setColorAt(1.0, QColor("#10B981"))
         painter.fillPath(fill_path, QBrush(prog_grad))
 
-        # Outer Frame Border
+        # Outer Neon Frame Border
         border_grad = QLinearGradient(0, 0, W, H)
         border_grad.setColorAt(0.0, QColor("#10B981"))
         border_grad.setColorAt(0.5, QColor("#2563EB"))
         border_grad.setColorAt(1.0, QColor("#10B981"))
-        painter.setPen(QPen(QBrush(border_grad), 2.0))
+        painter.setPen(QPen(QBrush(border_grad), 2.2))
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(QRectF(1, 1, W - 2, H - 2))
         painter.end()
