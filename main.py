@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-FormOCR Industrial Edition v2.7 — Main Desktop GUI Application (PySide6 / Qt6).
+FormOCR Industrial Edition v2.8 — Main Desktop GUI Application (PySide6 / Qt6).
 Upgrades in v2.3:
 1. Zero-lag image loading & instant rotation (no automatic heavy OCR on click/rotate).
 2. Explicit workflow controls: 'Auto-Detect QR' and 'Process Checked' buttons.
@@ -43,6 +43,15 @@ from formocr.ui.grid_calibrator import (
     slice_cell_with_border_eraser
 )
 from formocr.ui.splash_3d import Industrial3DSplashScreen
+from formocr.ui.template_manager import (
+    MultiOrientationFormPrinter,
+    PrintAndOrientationDialog,
+    EditTemplateDialog,
+    delete_template_from_sqlite
+)
+
+# Upgrade PrintableFormGenerator so all PDF calls support per-sheet Portrait & Landscape A4
+PrintableFormGenerator.generate_pdf = staticmethod(MultiOrientationFormPrinter.generate_pdf)
 
 
 DATA_TYPE_OPTIONS = [
@@ -315,6 +324,23 @@ QListWidget, QLineEdit, QComboBox {
     min-height: 22px;
     border-radius: 4px;
 }
+QListWidget::item {
+    padding: 6px 8px;
+    margin: 2px 0px;
+    border-radius: 4px;
+    border-left: 4px solid transparent;
+}
+QListWidget::item:hover {
+    background-color: #263040;
+}
+QListWidget::item:selected,
+QListWidget::item:selected:active,
+QListWidget::item:selected:!active {
+    background-color: #0284C7;
+    color: #FFFFFF;
+    font-weight: bold;
+    border-left: 5px solid #10B981;
+}
 QProgressBar {
     background-color: #1E222A;
     border: 1px solid #334155;
@@ -441,6 +467,23 @@ QListWidget, QLineEdit, QComboBox {
     padding: 4px 8px;
     min-height: 22px;
     border-radius: 4px;
+}
+QListWidget::item {
+    padding: 6px 8px;
+    margin: 2px 0px;
+    border-radius: 4px;
+    border-left: 4px solid transparent;
+}
+QListWidget::item:hover {
+    background-color: #E2E8F0;
+}
+QListWidget::item:selected,
+QListWidget::item:selected:active,
+QListWidget::item:selected:!active {
+    background-color: #0284C7;
+    color: #FFFFFF;
+    font-weight: bold;
+    border-left: 5px solid #059669;
 }
 QProgressBar {
     background-color: #E2E8F0;
@@ -716,7 +759,7 @@ class IndustrialSplashScreen(QDialog):
         layout.setContentsMargins(28, 26, 28, 22)
         layout.setSpacing(10)
 
-        lbl_badge = QLabel("INDUSTRIAL QUALITY CONTROL SUITE • OFFLINE EDITION v2.7")
+        lbl_badge = QLabel("INDUSTRIAL QUALITY CONTROL SUITE • OFFLINE EDITION v2.8")
         lbl_badge.setStyleSheet("color: #3B82F6; font-size: 10px; font-weight: bold; letter-spacing: 1.2px;")
         layout.addWidget(lbl_badge)
 
@@ -775,7 +818,7 @@ class IndustrialSplashScreen(QDialog):
 class FormOCRMainWindow(QMainWindow):
     def __init__(self, db: DatabaseManager, ocr_engine: HandwrittenOCREngine, lic_info: tuple):
         super().__init__()
-        self.setWindowTitle("FormOCR Industrial v2.7 — Multi-Threaded Batch Form Digitization Suite")
+        self.setWindowTitle("FormOCR Industrial v2.8 — Multi-Threaded Batch Form Digitization Suite")
         self.setLayoutDirection(Qt.LeftToRight)
 
         screen = QGuiApplication.primaryScreen()
@@ -811,6 +854,7 @@ class FormOCRMainWindow(QMainWindow):
         self._build_dock_widgets()
         self._apply_theme("dark")
         self._refresh_templates_ui()
+        self._sync_Contextual_docks()
 
     def _get_last_dir(self, key: str, fallback: str) -> str:
         val = self.settings.value(key, "")
@@ -900,6 +944,11 @@ class FormOCRMainWindow(QMainWindow):
         act_demo.triggered.connect(self.action_generate_and_load_demo_scan)
         tools_menu.addAction(act_demo)
 
+        act_print_setup = QAction("Print && Per-Sheet Orientation Setup...", self)
+        act_print_setup.setShortcut("Ctrl+Shift+P")
+        act_print_setup.triggered.connect(self.action_admin_print_setup)
+        tools_menu.addAction(act_print_setup)
+
         act_open_pdf = QAction("Open Active Printable Form PDF", self)
         act_open_pdf.triggered.connect(self.action_admin_open_pdf)
         tools_menu.addAction(act_open_pdf)
@@ -981,6 +1030,12 @@ class FormOCRMainWindow(QMainWindow):
 
         top_bar.addStretch()
 
+        self.btn_toggle_docks = QPushButton("Panels")
+        self.btn_toggle_docks.setObjectName("secondaryBtn")
+        self.btn_toggle_docks.setToolTip("Show or hide Scan Queue & Cell Handwriting Inspector panels")
+        self.btn_toggle_docks.clicked.connect(self.action_toggle_operator_docks)
+        top_bar.addWidget(self.btn_toggle_docks)
+
         self.btn_export_excel = QPushButton("4. Export Excel")
         self.btn_export_excel.setObjectName("successBtn")
         self.btn_export_excel.setToolTip("Export checked scans (Merged into 1 Excel or Batch Separate Files) [Ctrl+S]")
@@ -1006,23 +1061,43 @@ class FormOCRMainWindow(QMainWindow):
         adm_layout.setSpacing(6)
 
         adm_top = QHBoxLayout()
-        adm_top.setSpacing(8)
+        adm_top.setSpacing(6)
 
-        btn_new_tpl = QPushButton("Import Excel...")
+        btn_new_tpl = QPushButton("+ Add Template")
+        btn_new_tpl.setToolTip("Import a new Master Excel (.xlsx) template and configure per-sheet orientations")
         btn_new_tpl.clicked.connect(self.action_admin_upload_excel)
         adm_top.addWidget(btn_new_tpl)
 
+        btn_edit_tpl = QPushButton("Edit Template...")
+        btn_edit_tpl.setObjectName("secondaryBtn")
+        btn_edit_tpl.setToolTip("Rename selected template, replace Master Excel file, or change sheet orientations")
+        btn_edit_tpl.clicked.connect(self.action_admin_edit_template)
+        adm_top.addWidget(btn_edit_tpl)
+
+        btn_del_tpl = QPushButton("Delete")
+        btn_del_tpl.setObjectName("dangerBtn")
+        btn_del_tpl.setToolTip("Delete selected template from database")
+        btn_del_tpl.clicked.connect(self.action_admin_delete_template)
+        adm_top.addWidget(btn_del_tpl)
+
+        btn_print_setup = QPushButton("Print / Sheet Setup...")
+        btn_print_setup.setToolTip("Configure Portrait/Landscape per sheet, print individual sheets, or generate per-sheet PDFs [Ctrl+Shift+P]")
+        btn_print_setup.clicked.connect(self.action_admin_print_setup)
+        adm_top.addWidget(btn_print_setup)
+
         btn_open_pdf = QPushButton("Open PDF")
         btn_open_pdf.setObjectName("secondaryBtn")
+        btn_open_pdf.setToolTip("Open the printable PDF for the active template")
         btn_open_pdf.clicked.connect(self.action_admin_open_pdf)
         adm_top.addWidget(btn_open_pdf)
 
-        btn_cal_grid = QPushButton("Calibrate Grid on Sample Scan...")
+        btn_cal_grid = QPushButton("Calibrate Grid...")
+        btn_cal_grid.setObjectName("secondaryBtn")
         btn_cal_grid.setToolTip("Load a sample photo of the printed form and visually drag/lock column & row grid lines once for this template")
         btn_cal_grid.clicked.connect(self.action_admin_calibrate_grid)
         adm_top.addWidget(btn_cal_grid)
 
-        btn_apply_cols = QPushButton("Apply Column Rules to Cells")
+        btn_apply_cols = QPushButton("Apply Col Rules")
         btn_apply_cols.setObjectName("secondaryBtn")
         btn_apply_cols.setToolTip("Propagate Type/Min/Max from the top Column Rules table down to all cells in that column")
         btn_apply_cols.clicked.connect(self.action_admin_apply_column_rules_to_cells)
@@ -1038,9 +1113,19 @@ class FormOCRMainWindow(QMainWindow):
         adm_layout.addLayout(adm_top)
 
         adm_split = QSplitter(Qt.Horizontal)
+
+        left_tpl_box = QWidget()
+        left_tpl_layout = QVBoxLayout(left_tpl_box)
+        left_tpl_layout.setContentsMargins(0, 0, 0, 0)
+        left_tpl_layout.setSpacing(4)
+        lbl_tpl_list = QLabel("Registered Templates (Active marked with ▶):")
+        lbl_tpl_list.setStyleSheet("font-weight: bold; color: #38BDF8;")
+        left_tpl_layout.addWidget(lbl_tpl_list)
+
         self.list_admin_templates = QListWidget()
         self.list_admin_templates.currentRowChanged.connect(self.on_admin_template_selected)
-        adm_split.addWidget(self.list_admin_templates)
+        left_tpl_layout.addWidget(self.list_admin_templates, 1)
+        adm_split.addWidget(left_tpl_box)
 
         # Right side vertical splitter: Top = Column Rules, Bottom = Cell Overrides
         right_rules_split = QSplitter(Qt.Vertical)
@@ -1100,6 +1185,7 @@ class FormOCRMainWindow(QMainWindow):
         self.table_history.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         hist_layout.addWidget(self.table_history)
         self.tabs.addTab(self.tab_history, "Export Logs")
+        self.tabs.currentChanged.connect(self.on_main_tab_changed)
 
     def _build_dock_widgets(self):
         self.dock_preview = QDockWidget("Batch Scan Queue && Sheet Preview", self)
@@ -1258,11 +1344,44 @@ class FormOCRMainWindow(QMainWindow):
         self._rebuild_operator_review_grid()
 
     def apply_workspace_preset(self, mode: str):
+        self.tabs.setCurrentIndex(0)
         if mode == "review":
             self.dock_preview.hide()
             self.dock_crop.show()
         elif mode == "image":
             self.dock_preview.show()
+            self.dock_crop.hide()
+        else:
+            self.dock_preview.show()
+            self.dock_crop.show()
+
+    def on_main_tab_changed(self, tab_idx: int):
+        """Automatically hides scan docks in Template Studio / Export Logs to maximize workspace."""
+        self._sync_Contextual_docks()
+
+    def _sync_Contextual_docks(self):
+        """
+        Shows Batch Scan Queue & Cell Inspector docks ONLY in Operator Workspace (Tab 0)
+        and ONLY when scans are loaded in the queue. Hides them automatically in Template Studio & Export Logs.
+        """
+        if self.tabs.currentIndex() != 0:
+            self.dock_preview.hide()
+            self.dock_crop.hide()
+            return
+
+        if len(self.scan_items) == 0:
+            self.dock_preview.hide()
+            self.dock_crop.hide()
+        else:
+            self.dock_preview.show()
+            # Show bottom inspector dock if any scan has been processed or is active
+            has_processed = any(bool(s.get("results")) for s in self.scan_items)
+            if has_processed or self.active_scan_id is not None:
+                self.dock_crop.show()
+
+    def action_toggle_operator_docks(self):
+        if self.dock_preview.isVisible() or self.dock_crop.isVisible():
+            self.dock_preview.hide()
             self.dock_crop.hide()
         else:
             self.dock_preview.show()
@@ -1366,6 +1485,7 @@ class FormOCRMainWindow(QMainWindow):
         self._rebuild_batch_list_ui()
         if self.list_batch.count() > 0 and self.active_scan_id is None:
             self.list_batch.setCurrentRow(0)
+        self._sync_Contextual_docks()
         self._update_status_bar(f"Loaded {len(filepaths)} scan(s) instantly. Click '2. Auto-Detect' or '3. Process Scans'.")
 
     def _format_scan_item_label(self, item: Dict[str, Any]) -> str:
@@ -1373,6 +1493,8 @@ class FormOCRMainWindow(QMainWindow):
         tid = item["template_id"]
         pidx = item["page_index"]
         rot_txt = f" [{item['rotation']}°]" if item.get("rotation", 0) != 0 else ""
+        is_act = (item.get("id") == self.active_scan_id)
+        prefix = "▶ " if is_act else "   "
 
         if st == "UNPROCESSED":
             badge = f"[Unprocessed | {tid}-P{pidx}]"
@@ -1388,7 +1510,20 @@ class FormOCRMainWindow(QMainWindow):
             c = item["counts"]
             badge = f"[OK:{c['GREEN']} | {tid}-P{pidx}]"
 
-        return f"{badge}{rot_txt} {item['filename']}"
+        return f"{prefix}{badge}{rot_txt} {item['filename']}"
+
+    def _refresh_all_batch_list_labels(self):
+        self.updating_batch_list = True
+        for r in range(self.list_batch.count()):
+            lw = self.list_batch.item(r)
+            sid = lw.data(Qt.UserRole)
+            scan = self._get_scan_by_id(sid)
+            if scan:
+                lw.setText(self._format_scan_item_label(scan))
+                fnt = lw.font()
+                fnt.setBold(sid == self.active_scan_id)
+                lw.setFont(fnt)
+        self.updating_batch_list = False
 
     def _passes_filter(self, item: Dict[str, Any], filter_idx: int) -> bool:
         st = item["status"]
@@ -1492,6 +1627,7 @@ class FormOCRMainWindow(QMainWindow):
 
         self.active_scan_id = None
         self._rebuild_batch_list_ui()
+        self._sync_Contextual_docks()
         self._update_status_bar("Removed selected scan(s) from queue.")
 
     def action_rotate_current_scan(self, delta_deg: int):
@@ -1517,6 +1653,7 @@ class FormOCRMainWindow(QMainWindow):
         if not scan:
             return
         self.active_scan_id = scan_id
+        self._refresh_all_batch_list_labels()
         self._display_scan_preview_and_cached_grid(scan)
 
     def _display_scan_preview_and_cached_grid(self, scan: Dict[str, Any]):
@@ -1952,6 +2089,19 @@ class FormOCRMainWindow(QMainWindow):
         if not item:
             return
         tid = item.data(Qt.UserRole)
+        # Update visual '▶ ' active prefix across all items in list_admin_templates
+        for idx_r in range(self.list_admin_templates.count()):
+            it_r = self.list_admin_templates.item(idx_r)
+            raw_lbl = it_r.data(Qt.UserRole + 1)
+            if not raw_lbl:
+                raw_lbl = it_r.text().lstrip("▶ ").strip()
+                it_r.setData(Qt.UserRole + 1, raw_lbl)
+            is_sel = (idx_r == row)
+            it_r.setText(f"▶ {raw_lbl}" if is_sel else f"   {raw_lbl}")
+            fnt = it_r.font()
+            fnt.setBold(is_sel)
+            it_r.setFont(fnt)
+
         tpl = self.db.get_template(tid)
         if not tpl:
             return
@@ -2096,14 +2246,6 @@ class FormOCRMainWindow(QMainWindow):
             return
         self._set_last_dir("last_tpl_dir", excel_file)
 
-        orientations = ["Portrait (عمودی - A4)", "Landscape (افقی - A4)"]
-        orient_choice, ok = QInputDialog.getItem(
-            self, "Printable PDF Orientation", "Select printable form page orientation:", orientations, 0, False
-        )
-        if not ok:
-            return
-        is_landscape = orient_choice.startswith("Landscape")
-
         tid = self.db.next_template_id()
         base_name = os.path.splitext(os.path.basename(excel_file))[0]
         dest_excel = os.path.join("data", "templates", f"{tid}_{os.path.basename(excel_file)}")
@@ -2111,24 +2253,87 @@ class FormOCRMainWindow(QMainWindow):
         shutil.copy2(excel_file, dest_excel)
 
         pages, fields = ExcelTemplateEngine.parse_workbook(dest_excel, tid)
-        for p in pages:
-            p.setdefault("layout_meta", {})["landscape"] = is_landscape
-
         pdf_out = os.path.join("data", "printable_pdfs", f"{tid}_{base_name}.pdf")
-        try:
-            PrintableFormGenerator.generate_pdf(pdf_out, tid, base_name, 1, pages, landscape=is_landscape)
-        except TypeError:
-            PrintableFormGenerator.generate_pdf(pdf_out, tid, base_name, 1, pages)
 
+        # Save initial record in SQLite, then open Per-Sheet Orientation & Print Studio
         self.db.save_template(tid, base_name, os.path.basename(excel_file), dest_excel, pdf_out, pages, fields, 1)
+        tpl = self.db.get_template(tid)
+        db_file = getattr(self.db, "db_path", "data/formocr.db")
+
+        if tpl:
+            setup_dlg = PrintAndOrientationDialog(self, db_path=db_file, template=tpl, import_mode=True)
+            setup_dlg.exec()
+            if not os.path.exists(pdf_out):
+                MultiOrientationFormPrinter.generate_pdf(pdf_out, tid, base_name, 1, tpl["pages"])
+
         self._refresh_templates_ui()
-        QMessageBox.information(
+        # Select the newly added template
+        for r in range(self.list_admin_templates.count()):
+            if self.list_admin_templates.item(r).data(Qt.UserRole) == tid:
+                self.list_admin_templates.setCurrentRow(r)
+                break
+        self._update_status_bar(f"Registered template '{base_name}' ({tid}) with per-sheet print setup.")
+
+    def action_admin_edit_template(self):
+        item = self.list_admin_templates.currentItem()
+        if not item:
+            QMessageBox.information(self, "Select Template", "Please select a template from the list to edit.")
+            return
+        tid = item.data(Qt.UserRole)
+        tpl = self.db.get_template(tid)
+        if not tpl:
+            return
+        db_file = getattr(self.db, "db_path", "data/formocr.db")
+        dlg = EditTemplateDialog(self, db=self.db, db_path=db_file, template=tpl)
+        if dlg.exec() == QDialog.Accepted and dlg.saved_ok:
+            prev_row = self.list_admin_templates.currentRow()
+            self._refresh_templates_ui()
+            if 0 <= prev_row < self.list_admin_templates.count():
+                self.list_admin_templates.setCurrentRow(prev_row)
+            self._update_status_bar(f"Updated template {tid} and rebuilt printable PDF.")
+
+    def action_admin_delete_template(self):
+        item = self.list_admin_templates.currentItem()
+        if not item:
+            QMessageBox.information(self, "Select Template", "Please select a template from the list to delete.")
+            return
+        tid = item.data(Qt.UserRole)
+        tpl = self.db.get_template(tid)
+        if not tpl:
+            return
+        ans = QMessageBox.question(
             self,
-            "Template Registered",
-            f"Template '{base_name}' ({tid}) imported.\n"
-            f"Sheets: {len(pages)} | Data Cells: {len(fields)}\n"
-            f"Printable PDF: {os.path.abspath(pdf_out)}"
+            "Confirm Delete Template",
+            f"Are you sure you want to permanently delete Template '{tid} — {tpl['name']}'?\n\n"
+            "All sheet definitions and validation rules for this template will be removed.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
         )
+        if ans != QMessageBox.Yes:
+            return
+        db_file = getattr(self.db, "db_path", "data/formocr.db")
+        delete_template_from_sqlite(db_file, tid)
+        self.table_admin_columns.setRowCount(0)
+        self.table_admin_fields.setRowCount(0)
+        self._refresh_templates_ui()
+        self._update_status_bar(f"Deleted template {tid} ({tpl['name']}).")
+
+    def action_admin_print_setup(self):
+        item = self.list_admin_templates.currentItem()
+        tid = item.data(Qt.UserRole) if item else (self.active_template["id"] if self.active_template else None)
+        if not tid:
+            QMessageBox.information(self, "Select Template", "Please select a template first.")
+            return
+        tpl = self.db.get_template(tid)
+        if not tpl:
+            return
+        db_file = getattr(self.db, "db_path", "data/formocr.db")
+        dlg = PrintAndOrientationDialog(self, db_path=db_file, template=tpl, import_mode=False)
+        dlg.exec()
+        if dlg.orientations_changed:
+            self.on_admin_template_selected(self.list_admin_templates.currentRow())
+            self.on_operator_template_changed(self.cmb_op_template.currentIndex())
+            self._update_status_bar(f"Updated per-sheet print orientations for Template {tid}.")
 
     def action_admin_calibrate_grid(self):
         item = self.list_admin_templates.currentItem()
@@ -2185,10 +2390,14 @@ class FormOCRMainWindow(QMainWindow):
         if not tid:
             return
         tpl = self.db.get_template(tid)
-        raw_pdf = tpl.get("printable_pdf_path") if tpl else None
-        if raw_pdf and not os.path.exists(raw_pdf) and "data" in raw_pdf:
+        if not tpl:
+            return
+        raw_pdf = tpl.get("printable_pdf_path") or os.path.join("data", "printable_pdfs", f"{tid}_{tpl['name']}.pdf")
+        if not os.path.exists(raw_pdf) and "data" in raw_pdf:
             raw_pdf = os.path.normpath(raw_pdf[raw_pdf.find("data"):])
-        if raw_pdf and os.path.exists(raw_pdf):
+        # Always ensure PDF reflects the latest per-sheet Portrait/Landscape settings
+        MultiOrientationFormPrinter.generate_pdf(raw_pdf, tid, tpl["name"], tpl.get("version", 1), tpl["pages"])
+        if os.path.exists(raw_pdf):
             pdf_path = os.path.abspath(raw_pdf)
             if sys.platform.startswith("win"):
                 os.startfile(pdf_path)
