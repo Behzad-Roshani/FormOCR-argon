@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-FormOCR Industrial Edition v2.8 — Unified-Background 3D Industrial Splash Screen (780x450).
+FormOCR Industrial Edition v2.8.1 — Unified-Background 3D Industrial Splash Screen (780x450).
 - Preserves the exact original 780x450 dimensions and unified open 3D background (no separate box/background for the 3D animation).
 - Eliminates left-card flicker via offscreen QPixmap double-buffering and a solid left card surface.
 - Shifts the 3D rotating sheet, laser beam, and holographic cube to the right (cx_3d = W * 0.775)
@@ -204,7 +204,7 @@ class Industrial3DSplashScreen(QDialog):
 
         painter.setPen(QColor("#38BDF8"))
         painter.setFont(QFont("Segoe UI", 10, QFont.Bold))
-        painter.drawText(QRectF(164, 94, 238, 20), Qt.AlignLeft | Qt.AlignVCenter, "Industrial Edition • v2.8")
+        painter.drawText(QRectF(164, 94, 238, 20), Qt.AlignLeft | Qt.AlignVCenter, "Industrial Edition • v2.8.1")
 
         painter.setPen(QColor("#94A3B8"))
         painter.setFont(QFont("Segoe UI", 8.5))
