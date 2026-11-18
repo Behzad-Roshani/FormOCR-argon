@@ -292,10 +292,11 @@ class MultiOrientationFormPrinter:
         span_w_mm = page_w_mm - 2.0 * fid_center_offset_mm
         span_h_mm = page_h_mm - 2.0 * fid_center_offset_mm
 
-        tbl_left_mm = 16.0
-        tbl_right_mm = page_w_mm - 16.0
-        tbl_top_mm = 36.0 if is_landscape else 42.0
-        tbl_bot_mm = page_h_mm - 16.0
+        # Leave a clean >= 4mm white margin between the 4 corner fiducial squares (10..16mm) and the table borders
+        tbl_left_mm = 20.0
+        tbl_right_mm = page_w_mm - 20.0
+        tbl_top_mm = 40.0 if is_landscape else 44.0
+        tbl_bot_mm = page_h_mm - 20.0
 
         tbl_w_mm = tbl_right_mm - tbl_left_mm
         tbl_h_mm = tbl_bot_mm - tbl_top_mm
@@ -357,6 +358,16 @@ class MultiOrientationFormPrinter:
         if not target_pages:
             target_pages = pages
 
+        # If all target sheets are Portrait (default), use the original v2.5 PrintableFormGenerator
+        # so the printed form has the exact original Top-Center QR and separated corner fiducial squares!
+        any_landscape = any(
+            bool(p.get("layout_meta", {}).get("landscape", landscape if landscape is not None else False))
+            for p in target_pages
+        )
+        orig_fn = getattr(MultiOrientationFormPrinter, "_orig_portrait_generate_pdf", None)
+        if not any_landscape and orig_fn is not None and selected_page_indices is None:
+            return orig_fn(pdf_out_path, template_id, template_name, version, pages)
+
         from reportlab.pdfgen import canvas as rl_canvas
         from reportlab.lib.pagesizes import A4, landscape as rl_landscape, portrait as rl_portrait
         from reportlab.lib.units import mm
@@ -387,13 +398,13 @@ class MultiOrientationFormPrinter:
             c.rect(fid_m, fid_m, fid_s, fid_s, stroke=0, fill=1)
             c.rect(W_pt - fid_m - fid_s, fid_m, fid_s, fid_s, stroke=0, fill=1)
 
-            # 2. Draw Vector QR Code at Top-Left
+            # 2. Draw Vector QR Code at Top-Center (far from the 4 corner fiducial squares)
             p_idx = int(p_info.get("page_index", 1))
             qr_payload = f"FOCR|{template_id}|{version}|{p_idx}|{total_pages}"
-            qr_size_mm = 21.0 if is_land else 23.0
+            qr_size_mm = 22.0 if is_land else 24.0
             qr_pt = qr_size_mm * mm
-            qr_x = (dm["fid_margin_mm"] + dm["fid_size_mm"] + 3.0) * mm
-            qr_y = H_pt - (8.5 * mm) - qr_pt
+            qr_x = (W_pt - qr_pt) / 2.0
+            qr_y = H_pt - (10.0 * mm) - qr_pt
             try:
                 qr_widget = rl_qr.QrCodeWidget(qr_payload)
                 bounds = qr_widget.getBounds()
@@ -406,20 +417,21 @@ class MultiOrientationFormPrinter:
                 c.setStrokeColor(colors.black)
                 c.rect(qr_x, qr_y, qr_pt, qr_pt, stroke=1, fill=0)
 
-            # 3. Draw Header Titles (Right-aligned inside top header area)
-            hdr_right_pt = W_pt - (dm["fid_margin_mm"] + dm["fid_size_mm"] + 4.0) * mm
+            # 3. Draw Header Titles (Right side for Persian title, Left side for Form/Sheet metadata)
+            hdr_right_pt = W_pt - 20.0 * mm
+            hdr_left_pt = 20.0 * mm
             sheet_name = str(p_info.get("sheet_name", f"Sheet {p_idx}"))
             orient_tag = "Landscape" if is_land else "Portrait"
 
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont(font_name, 12)
+            c.setFont(font_name, 11.5)
             full_title = _shape_persian_rtl(f"{template_name}  —  {sheet_name}")
-            c.drawRightString(hdr_right_pt, H_pt - 16.0 * mm, full_title)
+            c.drawRightString(hdr_right_pt, H_pt - 18.0 * mm, full_title)
 
             c.setFillColor(colors.HexColor("#475569"))
-            c.setFont("Helvetica", 8.5)
-            sub_line = f"Form ID: {template_id}   |   Sheet: P{p_idx} of {total_pages} ({orient_tag})   |   QR: {qr_payload}"
-            c.drawRightString(hdr_right_pt, H_pt - 23.5 * mm, sub_line)
+            c.setFont("Helvetica", 8.0)
+            c.drawString(hdr_left_pt, H_pt - 18.0 * mm, f"Form ID: {template_id}  |  Sheet: P{p_idx}/{total_pages} ({orient_tag})")
+            c.drawString(hdr_left_pt, H_pt - 23.5 * mm, f"QR: {qr_payload}")
 
             # 4. Draw Table Grid (Merged Header Cells, Static Labels, and Data Input Cells)
             is_rtl = dm["is_rtl"]
@@ -547,34 +559,34 @@ class MultiOrientationFormPrinter:
 
         p_idx = int(page_info.get("page_index", 1))
         qr_payload = f"FOCR|{template_id}|{version}|{p_idx}|{total_pages}"
-        qr_size_mm = 21.0 if is_landscape else 23.0
+        qr_size_mm = 22.0 if is_landscape else 24.0
         qr_px = int(round(qr_size_mm * mm_to_px))
-        qr_x = (dm["fid_margin_mm"] + dm["fid_size_mm"] + 3.5) * mm_to_px
-        qr_y = 9.0 * mm_to_px
+        qr_x = (W_px - qr_px) / 2.0
+        qr_y = 10.0 * mm_to_px
         qr_qimg = _make_qr_qimage(qr_payload, qr_px)
         painter.drawImage(QRectF(qr_x, qr_y, qr_px, qr_px), qr_qimg)
-
-        hdr_left = qr_x + qr_px + (4.0 * mm_to_px)
-        hdr_right = W_px - (dm["fid_margin_mm"] + dm["fid_size_mm"] + 4.0) * mm_to_px
-        hdr_w = max(50.0, hdr_right - hdr_left)
 
         sheet_name = str(page_info.get("sheet_name", f"Sheet {p_idx}"))
         orient_tag = "Landscape" if is_landscape else "Portrait"
 
         painter.setPen(QColor("#0F172A"))
-        painter.setFont(QFont("Tahoma", 11, QFont.Bold))
+        painter.setFont(QFont("Tahoma", 10, QFont.Bold))
+        right_zone_x = qr_x + qr_px + 4.0 * mm_to_px
+        right_zone_w = max(40.0, (W_px - 20.0 * mm_to_px) - right_zone_x)
         painter.drawText(
-            QRectF(hdr_left, 10.5 * mm_to_px, hdr_w, 9.0 * mm_to_px),
+            QRectF(right_zone_x, 12.0 * mm_to_px, right_zone_w, 12.0 * mm_to_px),
             Qt.AlignRight | Qt.AlignVCenter,
             f"{template_name}  —  {sheet_name}"
         )
 
         painter.setPen(QColor("#475569"))
         painter.setFont(QFont("Segoe UI", 8, QFont.Normal))
+        left_zone_x = 20.0 * mm_to_px
+        left_zone_w = max(40.0, qr_x - left_zone_x - 4.0 * mm_to_px)
         painter.drawText(
-            QRectF(hdr_left, 20.0 * mm_to_px, hdr_w, 7.0 * mm_to_px),
-            Qt.AlignRight | Qt.AlignVCenter,
-            f"Form ID: {template_id}  |  Sheet: {p_idx}/{total_pages} ({orient_tag})  |  QR: {qr_payload}"
+            QRectF(left_zone_x, 12.0 * mm_to_px, left_zone_w, 14.0 * mm_to_px),
+            Qt.AlignLeft | Qt.AlignVCenter,
+            f"Form ID: {template_id} | P{p_idx}/{total_pages} ({orient_tag})\nQR: {qr_payload}"
         )
 
         meta = page_info.get("layout_meta", {})
@@ -884,7 +896,8 @@ class PrintAndOrientationDialog(QDialog):
             meta["landscape"] = is_land
             pages_meta_updates[p_idx] = meta
 
-            if prev_land != is_land or self.import_mode:
+            # Only recompute geometry if orientation actually changed (never overwrite Portrait coords from ExcelTemplateEngine on import!)
+            if prev_land != is_land:
                 cell_norm_map, _ = MultiOrientationFormPrinter.compute_sheet_table_geometry(p, is_land)
                 for (rr, cc), (nx, ny, nw, nh) in cell_norm_map.items():
                     coord = f"{get_column_letter(cc)}{rr}"
@@ -1112,12 +1125,13 @@ class EditTemplateDialog(QDialog):
                         if isinstance(cmb, QComboBox):
                             is_land = bool(cmb.currentData())
                     p.setdefault("layout_meta", {})["landscape"] = is_land
-                    cell_norm_map, _ = MultiOrientationFormPrinter.compute_sheet_table_geometry(p, is_land)
-                    for f in fields:
-                        if int(f["page_index"]) == int(p["page_index"]):
-                            rc = (int(f["row_index"]), int(f["col_index"]))
-                            if rc in cell_norm_map:
-                                f["norm_x"], f["norm_y"], f["norm_w"], f["norm_h"] = cell_norm_map[rc]
+                    if is_land:
+                        cell_norm_map, _ = MultiOrientationFormPrinter.compute_sheet_table_geometry(p, is_land)
+                        for f in fields:
+                            if int(f["page_index"]) == int(p["page_index"]):
+                                rc = (int(f["row_index"]), int(f["col_index"]))
+                                if rc in cell_norm_map:
+                                    f["norm_x"], f["norm_y"], f["norm_w"], f["norm_h"] = cell_norm_map[rc]
 
                 delete_template_from_sqlite(self.db_path, tid)
                 MultiOrientationFormPrinter.generate_pdf(pdf_out, tid, new_name, 1, pages)

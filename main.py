@@ -53,7 +53,8 @@ from formocr.ui.template_manager import (
     parse_data_type_from_text
 )
 
-# Upgrade PrintableFormGenerator so all PDF calls support per-sheet Portrait & Landscape A4
+# Preserve original Portrait PDF generator (top-center QR & separated fiducials) and hook multi-orientation support
+MultiOrientationFormPrinter._orig_portrait_generate_pdf = staticmethod(PrintableFormGenerator.generate_pdf)
 PrintableFormGenerator.generate_pdf = staticmethod(MultiOrientationFormPrinter.generate_pdf)
 
 
