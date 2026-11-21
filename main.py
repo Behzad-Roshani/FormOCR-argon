@@ -563,12 +563,21 @@ def export_verified_to_target_path(
     target_out_path: str,
     page_cell_values: Dict[int, Dict[str, Any]]
 ) -> str:
-    """Copies master Excel file to user-selected path and injects verified values."""
+    """
+    Copies master Excel file to user-selected path, injects verified values,
+    applies strict horizontal & vertical center alignment to every filled cell
+    (including Date and Time columns), and scales font size proportionally to cell dimensions.
+    """
+    from datetime import time as dt_time
+    from openpyxl.styles import Alignment, Font as XlFont
+
     src_path = resolve_local_template_path(master_excel_path)
     os.makedirs(os.path.dirname(os.path.abspath(target_out_path)), exist_ok=True)
     shutil.copy2(src_path, target_out_path)
 
     wb = openpyxl.load_workbook(target_out_path)
+    center_align = Alignment(horizontal="center", vertical="center", wrap_text=False)
+
     for page_idx, cell_map in page_cell_values.items():
         if 1 <= page_idx <= len(wb.sheetnames):
             ws = wb[wb.sheetnames[page_idx - 1]]
@@ -576,15 +585,57 @@ def export_verified_to_target_path(
                 if raw_val is None or str(raw_val).strip() == "":
                     continue
                 val_str = str(raw_val).strip()
+                cell = ws[coord]
+
+                # Inject value with native Excel type (Time, Float, Int, or Date string)
                 try:
-                    if "." in val_str:
-                        ws[coord].value = float(val_str)
+                    if ":" in val_str and len(val_str.split(":")) == 2:
+                        hh_s, mm_s = val_str.split(":")
+                        if hh_s.isdigit() and mm_s.isdigit():
+                            hh_i, mm_i = int(hh_s), int(mm_s)
+                            if 0 <= hh_i <= 23 and 0 <= mm_i <= 59:
+                                cell.value = dt_time(hh_i, mm_i)
+                                cell.number_format = "h:mm"
+                            else:
+                                cell.value = val_str
+                        else:
+                            cell.value = val_str
+                    elif "/" in val_str:
+                        cell.value = val_str
+                    elif "." in val_str:
+                        cell.value = float(val_str)
                     elif val_str.lstrip("-").isdigit():
-                        ws[coord].value = int(val_str)
+                        cell.value = int(val_str)
                     else:
-                        ws[coord].value = val_str
+                        cell.value = val_str
                 except Exception:
-                    ws[coord].value = val_str
+                    cell.value = val_str
+
+                # Force horizontal & vertical center alignment for ALL columns (including Date & Time)
+                cell.alignment = center_align
+
+                # Scale font size proportionally to row height and column width so values are large & crisp
+                row_h = ws.row_dimensions[cell.row].height or 22.0
+                col_letter = get_column_letter(cell.column)
+                col_w = ws.column_dimensions[col_letter].width or 12.0
+
+                orig_font = cell.font
+                orig_size = float(orig_font.size) if (orig_font and orig_font.size) else 11.0
+                size_by_h = max(12, min(16, int(round(row_h * 0.32))))
+                if len(val_str) >= 8 and col_w <= 15.0:
+                    target_size = min(size_by_h, 14)
+                else:
+                    target_size = size_by_h
+                target_size = max(int(round(orig_size)), target_size)
+
+                cell.font = XlFont(
+                    name=(orig_font.name if (orig_font and orig_font.name) else "Calibri"),
+                    size=target_size,
+                    bold=(orig_font.bold if orig_font else False),
+                    italic=(orig_font.italic if orig_font else False),
+                    color=(orig_font.color if orig_font else None),
+                )
+
     wb.save(target_out_path)
     return target_out_path
 
@@ -691,15 +742,19 @@ class BatchOCRWorker(QThread):
                 slice_info = slice_cell_with_border_eraser(
                     warped, f["norm_x"], f["norm_y"], f["norm_w"], f["norm_h"]
                 )
+                eff_type = infer_smart_data_type(
+                    str(f.get("column_name") or ""),
+                    str(f.get("expected_type") or "float")
+                )
                 if slice_info["is_empty"]:
                     val_str, conf = "", 1.0
                 else:
                     val_str, conf = self.ocr_engine.recognize_cell(
-                        slice_info["inner_binary"], slice_info["crop_bgr"]
+                        slice_info["inner_binary"], slice_info["crop_bgr"], expected_type=eff_type
                     )
 
                 status, msg = validate_cell_value_v26(
-                    val_str, conf, f["expected_type"], f["min_val"], f["max_val"]
+                    val_str, conf, eff_type, f["min_val"], f["max_val"]
                 )
                 counts[status] = counts.get(status, 0) + 1
                 page_res[coord] = {
@@ -709,7 +764,7 @@ class BatchOCRWorker(QThread):
                     "msg": msg,
                     "crop_bgr": slice_info["crop_bgr"],
                     "column_name": f["column_name"],
-                    "expected_type": f["expected_type"],
+                    "expected_type": eff_type,
                     "min_val": f["min_val"],
                     "max_val": f["max_val"],
                 }
