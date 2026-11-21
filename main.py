@@ -722,6 +722,16 @@ class BatchOCRWorker(QThread):
             if not tpl:
                 continue
 
+            # Restore true 1:1 physical aspect ratio for Landscape A4 sheets (2970x2100)
+            # VisionPipeline.calibrate_and_warp always returns Portrait (2100x2970), which stretches
+            # Landscape digits vertically by 2x and makes them look like '1' if not restored.
+            page_info_cur = next((p for p in tpl["pages"] if int(p["page_index"]) == int(p_idx)), None)
+            is_land_page = bool(page_info_cur.get("layout_meta", {}).get("landscape", False)) if page_info_cur else False
+            if not is_land_page and bgr.shape[1] > bgr.shape[0] * 1.15:
+                is_land_page = True
+            if is_land_page and warped is not None and warped.shape[0] > warped.shape[1]:
+                warped = cv2.resize(warped, (2970, 2100), interpolation=cv2.INTER_CUBIC)
+
             p_fields = [f for f in tpl["fields"] if f["page_index"] == p_idx]
             total_fields = max(1, len(p_fields))
             page_res: Dict[str, Dict[str, Any]] = {}
